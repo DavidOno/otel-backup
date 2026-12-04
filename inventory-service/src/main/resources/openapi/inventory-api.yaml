@@ -1,0 +1,152 @@
+openapi: 3.1.1
+info:
+  title: Inventory API
+  version: 1.0.0
+  description: Product catalog and stock reservations.
+tags:
+  - name: products
+    description: Product catalog
+  - name: reservations
+    description: Stock reservations for orders
+paths:
+  /products:
+    get:
+      operationId: listProducts
+      tags: [products]
+      x-feature: catalog
+      x-team: team-warehouse
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: All products, optionally filtered by category
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Product'
+  /products/{sku}:
+    get:
+      operationId: getProduct
+      tags: [products]
+      x-feature: catalog
+      x-team: team-warehouse
+      parameters:
+        - $ref: '#/components/parameters/Sku'
+      responses:
+        '200':
+          description: The product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /reservations:
+    post:
+      operationId: reserveStock
+      tags: [reservations]
+      x-feature: stock-reservation
+      x-team: team-warehouse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationRequest'
+      responses:
+        '201':
+          description: Stock reserved for all lines
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+components:
+  parameters:
+    Sku:
+      name: sku
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Problem:
+      description: Error as RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Product:
+      type: object
+      required: [sku, name, category, price, stock]
+      properties:
+        sku:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        price:
+          type: number
+          format: double
+        stock:
+          type: integer
+          format: int32
+    ReservationRequest:
+      type: object
+      required: [orderId, lines]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReservationLine'
+    ReservationLine:
+      type: object
+      required: [sku, quantity]
+      properties:
+        sku:
+          type: string
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+    Reservation:
+      type: object
+      required: [id, orderId, lines]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReservationLine'
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string

@@ -1,0 +1,9 @@
+**/build
+.gradle
+.kotlin
+.idea
+*.iml
+docker-compose.yml
+load-generator
+infra
+otel

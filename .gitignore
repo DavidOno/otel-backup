@@ -1,0 +1,9 @@
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+
+# The OpenTelemetry Java agent, downloaded in hands-on 2.1
+/otel/

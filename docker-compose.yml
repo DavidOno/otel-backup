@@ -1,0 +1,177 @@
+name: otel-workshop
+
+services:
+
+  # --- Shop services -------------------------------------------------------
+
+  order-service:
+    build:
+      context: .
+      args:
+        SERVICE: order-service
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DB_HOST: postgres
+      MQTT_HOST: hivemq
+      INVENTORY_URL: http://inventory-service:8081
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hivemq:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      retries: 30
+
+  inventory-service:
+    build:
+      context: .
+      args:
+        SERVICE: inventory-service
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      DB_HOST: postgres
+      MQTT_HOST: hivemq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hivemq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
+      interval: 5s
+      retries: 30
+
+  fulfillment-service:
+    build:
+      context: .
+      args:
+        SERVICE: fulfillment-service
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+    environment:
+      DB_HOST: postgres
+      MQTT_HOST: hivemq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hivemq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"]
+      interval: 5s
+      retries: 30
+
+  load-generator:
+    image: curlimages/curl:8.21.0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/generate-load.sh"]
+    environment:
+      ORDER_URL: http://order-service:8080
+    volumes:
+      - ./load-generator/generate-load.sh:/generate-load.sh:ro
+    depends_on:
+      order-service:
+        condition: service_healthy
+      fulfillment-service:
+        condition: service_healthy
+
+  # --- Infrastructure --------------------------------------------------------
+
+  postgres:
+    image: postgres:18.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+
+  hivemq:
+    image: hivemq/hivemq-ce:2026.5
+    restart: unless-stopped
+    environment:
+      # Remote JMX isn't needed and fails when the JVM can't resolve the container hostname.
+      HIVEMQ_JMX_ENABLED: "false"
+    ports:
+      - "1883:1883"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/1883'"]
+      interval: 2s
+      retries: 30
+
+  # --- Observability backend (Elastic Observability) -----------------------
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.5
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+      # Workshop laptops often have little free disk. Above 90 % usage Elasticsearch would refuse to
+      # create new indices, and Kibana hangs at startup. Fine for a throwaway single node, not for production.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ports:
+      - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health?wait_for_status=yellow"]
+      interval: 5s
+      retries: 60
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.5.5
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: otel-workshop-encryption-key-0000000001
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 10s
+      retries: 60
+
+  # One-off: creates the Discover data views (logs-*, traces-*) once Kibana is up, then exits.
+  kibana-setup:
+    image: curlimages/curl:8.21.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/setup.sh"]
+    volumes:
+      - ./infra/kibana/setup.sh:/setup.sh:ro
+    depends_on:
+      kibana:
+        condition: service_healthy
+
+  apm-server:
+    image: docker.elastic.co/apm/apm-server:9.5.5
+    restart: unless-stopped
+    command: >
+      -e
+        -E apm-server.host=0.0.0.0:8200
+        -E apm-server.kibana.enabled=true
+        -E apm-server.kibana.host=http://kibana:5601
+        -E output.elasticsearch.hosts=["http://elasticsearch:9200"]
+    ports:
+      - "8200:8200"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy

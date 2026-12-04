@@ -1,0 +1,13 @@
+[versions]
+spring-boot = "4.1.2"
+openapi-generator = "7.26.0"
+hivemq-mqtt-client = "1.4.1"
+db-scheduler = "16.12.0"
+
+[libraries]
+hivemq-mqtt-client = { module = "com.hivemq:hivemq-mqtt-client", version.ref = "hivemq-mqtt-client" }
+db-scheduler-starter = { module = "com.github.kagkarlsson:db-scheduler-spring-boot-4-starter", version.ref = "db-scheduler" }
+
+# Gradle plugins, used by the conventions in buildSrc
+spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
+openapi-generator-gradle-plugin = { module = "org.openapitools:openapi-generator-gradle-plugin", version.ref = "openapi-generator" }

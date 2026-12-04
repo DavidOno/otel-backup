@@ -1,0 +1,35 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: order-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/orders
+    username: orders
+    password: orders
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  mvc:
+    problemdetails:
+      enabled: true
+  http:
+    serviceclient:
+      inventory:
+        base-url: ${INVENTORY_URL:http://localhost:8081}
+        connect-timeout: 1s
+        read-timeout: 3s
+
+shop:
+  mqtt:
+    host: ${MQTT_HOST:localhost}
+    port: 1883
+    client-id: order-service-${random.uuid}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
