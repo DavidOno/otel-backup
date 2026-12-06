@@ -143,3 +143,4 @@ Each branch builds on the previous one.
 
 Stuck? `git diff main solution/2.1-agent` shows exactly what changed, or
 `git switch solution/2.1-agent` to continue from the solution.
+# otel-backup
