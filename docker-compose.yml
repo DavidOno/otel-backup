@@ -77,6 +77,10 @@ services:
       OTEL_LOGS_EXPORTER: otlp
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
       OTEL_SDK_DISABLED: "false"
+      # Spans without touching the code: Class[method1,method2];OtherClass[method]. Restart, no rebuild.
+      OTEL_INSTRUMENTATION_METHODS_INCLUDE: dev.otelworkshop.inventory.reservation.StockMovementRepository[reservedInLastMinute]
+      # And the other way round: switch off a @WithSpan without rebuilding.
+      # OTEL_INSTRUMENTATION_OPENTELEMETRY_INSTRUMENTATION_ANNOTATIONS_EXCLUDE_METHODS: dev.otelworkshop.inventory.reservation.ReservationService[reserve]
       # Switch on an instrumentation that's off by default: a span per connection taken from the pool.
       OTEL_INSTRUMENTATION_JDBC_DATASOURCE_ENABLED: "true"
     volumes:

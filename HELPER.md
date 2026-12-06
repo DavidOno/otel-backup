@@ -1,95 +1,110 @@
-# Hands-on 2.2 · Switches, and a traceparent of your own
+# Hands-on 3.1 · Make the reservation visible
 
-**Goal:** switch single instrumentations on and off, and see that the agent continues a trace you started yourself.
-**Time:** ~10 min · **Starts from:** `solution/2.1-agent` · **This branch:** `solution/2.2-switches-traceparent`
+**Goal:** our own business methods in inventory-service show up as spans, with business attributes, with
+two annotations and one environment variable.
+**Time:** ~10 min · **Starts from:** `solution/2.2-switches-traceparent` · **This branch:** `solution/3.1-annotations`
 
 > Read the hints first. Only scroll down to the solution if you're stuck.
-> See every change at once: `git diff solution/2.1-agent solution/2.2-switches-traceparent -- initial`
+> See every change at once: `git diff solution/2.2-switches-traceparent solution/3.1-annotations -- initial`
 
 ---
 
 ## Step by step: hints
 
-The pattern for every switch: `OTEL_INSTRUMENTATION_<NAME>_ENABLED=true|false`. The name comes from the
-agent's list of supported libraries, in capitals, dashes become underscores. Only a restart is needed,
-no rebuild: `docker compose up -d <service>`.
+**1 · inventory-service: add the annotations dependency**
+- The artifact is `io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations`.
+- Use the same version as the agent jar in `otel/` (2.34.0). The versions live in `gradle/libs.versions.toml`.
+- It only contains the annotations. Don't add the SDK: the agent brings the implementation.
 
-**1 · fulfillment: switch JDBC off, restart. What's gone?**
-- In Kibana, fulfillment-service has a lot of tiny traces of their own, every second. Open one: what is it?
-- Switch the JDBC instrumentation off in fulfillment-service's own `environment`.
-- After the restart: the noise is gone. Is anything else gone? Look at the trace of a processed order.
+**2 · `@WithSpan` and `@SpanAttribute`**
+- Where's the business logic of a reservation? `ReservationService.reserve`, and the call to the
+  warehouse system: `WarehouseSystemClient.lockStock`.
+- `@WithSpan` on a method creates a span per call. `@SpanAttribute("name")` on a parameter turns it into
+  an attribute.
+- Use our own namespace for business attributes: `app.order.id`, `app.sku`, `app.quantity`.
 
-**2 · Switch JDBC back on in fulfillment**
-- Remove the variable again or comment it out, restart. Block 4 needs those spans.
+**3 · compose: a span without code**
+- The purchase-limit check `StockMovementRepository.reservedInLastMinute` is a Spring Data interface
+  method: no place for an annotation. The agent can still wrap it.
+- Variable: `OTEL_INSTRUMENTATION_METHODS_INCLUDE`, format `fully.qualified.Class[method1,method2];Other[method]`.
+- Only inventory-service needs it, so it goes into inventory's own `environment`.
 
-**3 · inventory: switch the DataSource instrumentation on**
-- `JDBC_DATASOURCE` is one of the few instrumentations that are **off** by default.
-- After the restart, open a `POST /reservations` trace in inventory-service: what's new?
+**4 · Rebuild inventory, open a `POST /reservations` trace**
+- Only inventory changed: `docker compose up -d --build inventory-service`.
 
-**4 · Send an order with your own traceparent**
-- Build a `traceparent` header yourself: `00-<32 hex trace ID>-<16 hex parent ID>-01`.
-  Pick something easy to find, e.g. a trace ID of all `a`s.
-- Send it with a normal order (curl below), then search Kibana for your trace ID.
-
-```bash
-curl -X POST localhost:8080/orders -H 'Content-Type: application/json' \
-  -H 'traceparent: 00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01' \
-  -d '{"customerId":"alice","lines":[{"sku":"KB-001","quantity":1}]}'
-```
+**5 · Find a failed reservation: which call, which SKU?**
+- About 3 % of reservations fail. Filter inventory-service's transactions for failures, or wait a minute.
+- Which span is marked as an error? What's in its details?
 
 ---
 
-## Done when
+## Check in Kibana
 
 | | What | Where |
 |---|---|---|
-| ✓ | Polling traces gone, **but so is the shipment INSERT** | fulfillment-service › Transactions / a processed order |
-| ✓ | JDBC back on in fulfillment | the INSERT spans are back |
-| ✓ | `getConnection` spans in inventory | a `POST /reservations` trace |
-| ✓ | Your order under your trace ID | search `trace.id : aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` |
+| ✓ | `reserve` and `lockStock` in the trace | inventory-service › Transactions › `POST /reservations` |
+| ✓ | `reservedInLastMinute`, without code | same trace, under `reserve` |
+| ✓ | `app.*` attributes on the spans | span details › `labels.app_sku`, `labels.app_quantity`, `labels.app_order_id` |
+| ✓ | A failed `lockStock` with stack trace | filter for failed transactions |
 
 ---
 
 ## Solution
 
 <details>
-<summary>docker-compose.yml</summary>
+<summary>gradle/libs.versions.toml and inventory-service/build.gradle.kts</summary>
 
-```yaml
-  inventory-service:
-    environment:
-      # ... DB_HOST, MQTT_HOST and the OpenTelemetry block from 2.1, then:
-      OTEL_SERVICE_NAME: inventory-service
-      # off by default: a span per connection taken from the pool
-      OTEL_INSTRUMENTATION_JDBC_DATASOURCE_ENABLED: "true"
+```toml
+[versions]
+# Keep in line with the Java agent jar in otel/ (downloaded in hands-on 2.1).
+opentelemetry-instrumentation = "2.34.0"
 
-  fulfillment-service:
-    environment:
-      # ... DB_HOST, MQTT_HOST and the OpenTelemetry block from 2.1, then:
-      OTEL_SERVICE_NAME: fulfillment-service
-      # tried in step 1, left commented out: it also removes the shipment INSERT
-      # OTEL_INSTRUMENTATION_JDBC_ENABLED: "false"
+[libraries]
+opentelemetry-instrumentation-annotations = { module = "io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations", version.ref = "opentelemetry-instrumentation" }
 ```
 
-Apply with `docker compose up -d inventory-service fulfillment-service`, no `--build` needed.
+```kotlin
+dependencies {
+    // Only the annotations: the Java agent brings the implementation.
+    implementation(libs.opentelemetry.instrumentation.annotations)
+}
+```
 </details>
 
 <details>
-<summary>What you should have noticed</summary>
+<summary>ReservationService and WarehouseSystemClient</summary>
 
-- **Step 1:** the noise is db-scheduler polling its `scheduled_tasks` table, once a second, a JDBC span
-  without a parent and so a trace of its own. With JDBC off, it disappears, and so does every other JDBC
-  span in fulfillment, including the shipment `INSERT`. A switch works per library: all or nothing.
-  For noise, sampling or a Collector are the better tools.
-- **A switch only works in the service whose `environment` it's in.** Tried it on order-service? A
-  `POST /orders` trace still shows SQL spans: inventory's (e.g. the `SELECT` on `stock_movement`), and after
-  step 3 also inventory's `HikariDataSource.getConnection` spans. Click a span and check its service.
-  order-service's own `OrderRepository.save` span stays too: it comes from the Spring Data instrumentation,
-  a library with a switch of its own. Only the SQL statements below it are gone.
-- **Step 3:** new `getConnection` spans (DataSource instrumentation) under each reservation.
-- **Step 4:** order-service *continues* your trace instead of starting a new one: the agent extracts
-  incoming traceparents for free. Kibana may say the parent span is missing. That's correct: it only
-  existed in your curl.
+```java
+@WithSpan
+@Transactional
+public Reservation reserve(@SpanAttribute("app.order.id") UUID orderId, List<ReservationLine> lines) {
+```
+
+```java
+@WithSpan
+public void lockStock(@SpanAttribute("app.sku") String sku,
+                      @SpanAttribute("app.quantity") int quantity) {
+```
+
+Imports: `io.opentelemetry.instrumentation.annotations.WithSpan` and `…annotations.SpanAttribute`.
+</details>
+
+<details>
+<summary>docker-compose.yml (inventory-service)</summary>
+
+```yaml
+      # Spans without touching the code. Restart, no rebuild.
+      OTEL_INSTRUMENTATION_METHODS_INCLUDE: dev.otelworkshop.inventory.reservation.StockMovementRepository[reservedInLastMinute]
+```
+</details>
+
+<details>
+<summary>Step 5: what you should find</summary>
+
+The failing `POST /reservations` from block 2, now with owners: `reserve` wraps the reservation,
+`reservedInLastMinute` names the slow query (the purchase-limit check), and `lockStock` owns the two
+seconds. It's marked as an error, with `WarehouseUnavailableException` and its stack trace in the span
+details, and the SKU as `labels.app_sku`. There's no `UPDATE` of the product: the transaction rolled back.
 </details>
 
 ---
@@ -98,17 +113,20 @@ Apply with `docker compose up -d inventory-service fulfillment-service`, no `--b
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Nothing changes after editing the compose file | Container not recreated | `docker compose up -d <service>` (compose recreates it when the environment changed) |
-| Variable ignored | Typo in the name | Check the exact name; quote the value: `"true"` / `"false"` |
-| JDBC off, but the trace still has SQL or `getConnection` spans | They belong to another service in the same trace (inventory) | Check the span's service: a switch only affects the service it's set for |
-| Own trace ID not found | Invalid header: wrong lengths or not hex | 2 + 32 + 16 + 2 hex characters, separated by `-` |
-| Own trace found, but "parent missing" | Correct behaviour | The parent `bbbb…` only exists in your curl |
+| `package io.opentelemetry.instrumentation.annotations does not exist` | Dependency missing or in the wrong module | Add it to `inventory-service/build.gradle.kts` |
+| No new spans after the change | Image not rebuilt | `docker compose up -d --build inventory-service` |
+| `reservedInLastMinute` span missing | Typo in the class name or format | Fully qualified class name, method in `[…]` |
+| Attributes not found | Kibana shows custom attributes as `labels.*`, dots become underscores | Search `labels.app_sku` |
+| Versions don't match the agent | Annotations newer than the agent | Same version as the agent jar in `otel/` |
 
 ---
 
 ## For the moderator
 
-- Let people discover themselves that the INSERT disappears too. That's the point of step 1.
-- The solution leaves JDBC **on** in fulfillment: block 4 needs fulfillment's INSERT spans.
-- Opt-in mode exists too: `OTEL_INSTRUMENTATION_COMMON_DEFAULT_ENABLED=false`, then enable single ones.
-- Next: hands-on 3.1 on branch `solution/3.1-annotations`.
+- `@WithSpan` is bytecode instrumentation by the agent, not a Spring proxy: it also works for calls inside
+  the same class.
+- Failed `lockStock` calls are ~3 % of reservations: filter for errors or let the load-generator run a minute.
+- Fast finishers: switch off the `reserve` span without a rebuild,
+  `OTEL_INSTRUMENTATION_OPENTELEMETRY_INSTRUMENTATION_ANNOTATIONS_EXCLUDE_METHODS: dev.otelworkshop.inventory.reservation.ReservationService[reserve]`
+  (already in the compose file as a comment), restart, then switch it back.
+- Next: hands-on 3.2 on branch `solution/3.2-baggage`.

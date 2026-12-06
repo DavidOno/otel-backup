@@ -3,10 +3,13 @@ spring-boot = "4.1.2"
 openapi-generator = "7.26.0"
 hivemq-mqtt-client = "1.4.1"
 db-scheduler = "16.12.0"
+# Keep in line with the Java agent jar in otel/ (downloaded in hands-on 2.1).
+opentelemetry-instrumentation = "2.34.0"
 
 [libraries]
 hivemq-mqtt-client = { module = "com.hivemq:hivemq-mqtt-client", version.ref = "hivemq-mqtt-client" }
 db-scheduler-starter = { module = "com.github.kagkarlsson:db-scheduler-spring-boot-4-starter", version.ref = "db-scheduler" }
+opentelemetry-instrumentation-annotations = { module = "io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations", version.ref = "opentelemetry-instrumentation" }
 
 # Gradle plugins, used by the conventions in buildSrc
 spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }

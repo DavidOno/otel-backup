@@ -3,6 +3,8 @@ package dev.otelworkshop.inventory.reservation;
 import dev.otelworkshop.inventory.product.Product;
 import dev.otelworkshop.inventory.product.ProductNotFoundException;
 import dev.otelworkshop.inventory.product.ProductRepository;
+import io.opentelemetry.instrumentation.annotations.SpanAttribute;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -32,8 +34,9 @@ public class ReservationService {
         this.warehouse = warehouse;
     }
 
+    @WithSpan
     @Transactional
-    public Reservation reserve(UUID orderId, List<ReservationLine> lines) {
+    public Reservation reserve(@SpanAttribute("app.order.id") UUID orderId, List<ReservationLine> lines) {
         for (ReservationLine line : lines) {
             Product product = products.findById(line.sku())
                     .orElseThrow(() -> new ProductNotFoundException(line.sku()));

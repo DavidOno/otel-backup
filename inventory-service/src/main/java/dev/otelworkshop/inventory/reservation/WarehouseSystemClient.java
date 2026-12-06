@@ -1,5 +1,7 @@
 package dev.otelworkshop.inventory.reservation;
 
+import io.opentelemetry.instrumentation.annotations.SpanAttribute;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -12,7 +14,9 @@ import java.util.concurrent.ThreadLocalRandom;
 @Component
 public class WarehouseSystemClient {
 
-    public void lockStock(String sku, int quantity) {
+    @WithSpan
+    public void lockStock(@SpanAttribute("app.sku") String sku,
+                          @SpanAttribute("app.quantity") int quantity) {
         ThreadLocalRandom random = ThreadLocalRandom.current();
         sleep(Duration.ofMillis(random.nextInt(10, 40)));
         if (random.nextInt(100) < 3) {
