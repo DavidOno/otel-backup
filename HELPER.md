@@ -1,102 +1,95 @@
-# Hands-on 2.1 · Add the agent
+# Hands-on 2.2 · Switches, and a traceparent of your own
 
-**Goal:** all three services send traces, metrics and logs to Elastic, without changing a line of Java.
-**Time:** ~15 min · **Starts from:** `main` · **This branch:** `solution/2.1-agent`
+**Goal:** switch single instrumentations on and off, and see that the agent continues a trace you started yourself.
+**Time:** ~10 min · **Starts from:** `solution/2.1-agent` · **This branch:** `solution/2.2-switches-traceparent`
 
 > Read the hints first. Only scroll down to the solution if you're stuck.
-> See every change at once: `git diff main solution/2.1-agent -- initial`
+> See every change at once: `git diff solution/2.1-agent solution/2.2-switches-traceparent -- initial`
 
 ---
 
 ## Step by step: hints
 
-**1 · Download the agent into `otel/`**
-- The agent is a single jar, `opentelemetry-javaagent.jar`, published with every release on GitHub:
-  https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.34.0/opentelemetry-javaagent.jar
-- Pin the version (2.34.0, it's part of the URL) instead of `latest`, so everybody runs the same agent.
-- Put it into `initial/otel/`. Git ignores that folder, so the jar never ends up in a commit.
+The pattern for every switch: `OTEL_INSTRUMENTATION_<NAME>_ENABLED=true|false`. The name comes from the
+agent's list of supported libraries, in capitals, dashes become underscores. Only a restart is needed,
+no rebuild: `docker compose up -d <service>`.
 
-**2 · docker-compose.yml: make the jar visible and load it**
-- The jar is on your laptop, the JVM runs in a container: mount the folder with `volumes:`, read-only is enough.
-- The JVM loads an agent with `-javaagent:<path to jar>`, the path *inside* the container.
-- You don't have to touch the `ENTRYPOINT`: every JVM reads the environment variable `JAVA_TOOL_OPTIONS`.
-- All three services need both, the volume and the variable.
+**1 · fulfillment: switch JDBC off, restart. What's gone?**
+- In Kibana, fulfillment-service has a lot of tiny traces of their own, every second. Open one: what is it?
+- Switch the JDBC instrumentation off in fulfillment-service's own `environment`.
+- After the restart: the noise is gone. Is anything else gone? Look at the trace of a processed order.
 
-**3 · Set the necessary `OTEL_*` variables**
-- Which variable decides *where* the data goes? What's its default, and does that default work
-  inside a container? (Hint: inside a container, `localhost` is the container itself.)
-- The APM Server in our compose file accepts OTLP on `apm-server:8200`, both `http/protobuf` and `grpc`.
-- Every service needs its own `OTEL_SERVICE_NAME`. Everything else is the same in all three services:
-  write the block once for order-service, then copy it into the other two and change the name.
+**2 · Switch JDBC back on in fulfillment**
+- Remove the variable again or comment it out, restart. Block 4 needs those spans.
 
-**4 · Start it**
-- `docker compose up -d` is enough, no `--build`: the images don't change. Compose sees the new
-  configuration and recreates the three service containers.
-- Give it a minute, then open Kibana → *Observability* → *Applications* → *Service inventory*.
+**3 · inventory: switch the DataSource instrumentation on**
+- `JDBC_DATASOURCE` is one of the few instrumentations that are **off** by default.
+- After the restart, open a `POST /reservations` trace in inventory-service: what's new?
 
-**5 · Detective task: which span eats the time?**
-- Open order-service → *Transactions* → `POST /orders`, sort by latency or pick a slow sample.
-- Walk down the waterfall: which service, and which single span is the longest?
+**4 · Send an order with your own traceparent**
+- Build a `traceparent` header yourself: `00-<32 hex trace ID>-<16 hex parent ID>-01`.
+  Pick something easy to find, e.g. a trace ID of all `a`s.
+- Send it with a normal order (curl below), then search Kibana for your trace ID.
+
+```bash
+curl -X POST localhost:8080/orders -H 'Content-Type: application/json' \
+  -H 'traceparent: 00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01' \
+  -d '{"customerId":"alice","lines":[{"sku":"KB-001","quantity":1}]}'
+```
 
 ---
 
-## Check in Kibana
+## Done when
 
 | | What | Where |
 |---|---|---|
-| ✓ | Three services | Observability › Applications › Service inventory |
-| ✓ | A `POST /orders` trace with JDBC spans | order-service › Transactions |
-| ✓ | Log lines with a `trace.id` | Discover, or the *Logs* tab of a trace |
-| ✓ | JVM metrics per service | service › *Metrics* |
-| ✗ | fulfillment-service is **isolated** on the service map | Expected: MQTT isn't instrumented, that's block 4 |
-| ✓ | The span that eats the time | the slowest `POST /orders` trace |
+| ✓ | Polling traces gone, **but so is the shipment INSERT** | fulfillment-service › Transactions / a processed order |
+| ✓ | JDBC back on in fulfillment | the INSERT spans are back |
+| ✓ | `getConnection` spans in inventory | a `POST /reservations` trace |
+| ✓ | Your order under your trace ID | search `trace.id : aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` |
 
 ---
 
 ## Solution
 
 <details>
-<summary>Download (run in <code>initial/</code>)</summary>
-
-```bash
-curl -fL --create-dirs -o otel/opentelemetry-javaagent.jar \
-  https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.34.0/opentelemetry-javaagent.jar
-ls -lh otel/   # about 25 MB
-```
-
-No curl? Download it in the browser from the GitHub release page and save it as
-`initial/otel/opentelemetry-javaagent.jar`.
-</details>
-
-<details>
-<summary>docker-compose.yml (order-service; the other two get the same block with their own name)</summary>
+<summary>docker-compose.yml</summary>
 
 ```yaml
-  order-service:
+  inventory-service:
     environment:
-      DB_HOST: postgres
-      MQTT_HOST: hivemq
-      INVENTORY_URL: http://inventory-service:8081
-      JAVA_TOOL_OPTIONS: -javaagent:/otel/opentelemetry-javaagent.jar
-      OTEL_SERVICE_NAME: order-service
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://apm-server:8200     # default: http://localhost:4318
-      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf               # default
-      OTEL_TRACES_EXPORTER: otlp                               # default
-      OTEL_METRICS_EXPORTER: otlp                              # default
-      OTEL_LOGS_EXPORTER: otlp                                 # default
-      OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
-      OTEL_SDK_DISABLED: "false"                               # default
-    volumes:
-      - ./otel:/otel:ro
+      # ... DB_HOST, MQTT_HOST and the OpenTelemetry block from 2.1, then:
+      OTEL_SERVICE_NAME: inventory-service
+      # off by default: a span per connection taken from the pool
+      OTEL_INSTRUMENTATION_JDBC_DATASOURCE_ENABLED: "true"
+
+  fulfillment-service:
+    environment:
+      # ... DB_HOST, MQTT_HOST and the OpenTelemetry block from 2.1, then:
+      OTEL_SERVICE_NAME: fulfillment-service
+      # tried in step 1, left commented out: it also removes the shipment INSERT
+      # OTEL_INSTRUMENTATION_JDBC_ENABLED: "false"
 ```
+
+Apply with `docker compose up -d inventory-service fulfillment-service`, no `--build` needed.
 </details>
 
 <details>
-<summary>Step 5: the span that eats the time</summary>
+<summary>What you should have noticed</summary>
 
-In a slow `POST /orders` trace, inventory-service's `POST /reservations` takes most of the time, and
-inside it one `SELECT` on `stock_movement` dominates: the purchase-limit check. We only *find* it
-here; why it's slow is the moderator's secret (see below).
+- **Step 1:** the noise is db-scheduler polling its `scheduled_tasks` table, once a second, a JDBC span
+  without a parent and so a trace of its own. With JDBC off, it disappears, and so does every other JDBC
+  span in fulfillment, including the shipment `INSERT`. A switch works per library: all or nothing.
+  For noise, sampling or a Collector are the better tools.
+- **A switch only works in the service whose `environment` it's in.** Tried it on order-service? A
+  `POST /orders` trace still shows SQL spans: inventory's (e.g. the `SELECT` on `stock_movement`), and after
+  step 3 also inventory's `HikariDataSource.getConnection` spans. Click a span and check its service.
+  order-service's own `OrderRepository.save` span stays too: it comes from the Spring Data instrumentation,
+  a library with a switch of its own. Only the SQL statements below it are gone.
+- **Step 3:** new `getConnection` spans (DataSource instrumentation) under each reservation.
+- **Step 4:** order-service *continues* your trace instead of starting a new one: the agent extracts
+  incoming traceparents for free. Kibana may say the parent span is missing. That's correct: it only
+  existed in your curl.
 </details>
 
 ---
@@ -105,22 +98,17 @@ here; why it's slow is the moderator's secret (see below).
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| No services in Kibana, agent logs `Failed to export … localhost:4318` | Endpoint left at its default | `OTEL_EXPORTER_OTLP_ENDPOINT: http://apm-server:8200` |
-| `Error opening zip file or JAR manifest missing`, container restarts | The jar isn't in `initial/otel/`, has another name, or the volume is missing | `ls -lh otel/`; the path in `-javaagent:` is the one inside the container |
-| Same error, but the jar is there | Only a few KB: curl saved GitHub's redirect page | Download again with `-L` |
-| Only one or two services in Kibana | The block was only added to some services | Copy the volume and the variables into all three |
-| Only one service called `unknown_service:java` | `OTEL_SERVICE_NAME` missing | The agent would use `spring.application.name`; set the name explicitly anyway |
-| Services appear after a minute only | Normal: export batches, APM Server set-up | Wait, reload |
+| Nothing changes after editing the compose file | Container not recreated | `docker compose up -d <service>` (compose recreates it when the environment changed) |
+| Variable ignored | Typo in the name | Check the exact name; quote the value: `"true"` / `"false"` |
+| JDBC off, but the trace still has SQL or `getConnection` spans | They belong to another service in the same trace (inventory) | Check the span's service: a switch only affects the service it's set for |
+| Own trace ID not found | Invalid header: wrong lengths or not hex | 2 + 32 + 16 + 2 hex characters, separated by `-` |
+| Own trace found, but "parent missing" | Correct behaviour | The parent `bbbb…` only exists in your curl |
 
 ---
 
 ## For the moderator
 
-- Bad Wi-Fi? Have a copy of the jar on a USB stick, or ask people to download it before the workshop.
-- The endpoint is *the* classic mistake. Ask "what's localhost inside a container?" instead of giving the answer.
-- Step 5 is the detective task: don't give the answer away, the next slides debrief it.
-  The cause, for you: `upper(sku) = upper(?)` in `StockMovementRepository` prevents the index
-  from being used, on five million rows.
-- Fast finishers: set `OTEL_SDK_DISABLED: "true"`, `docker compose up -d`, watch the data stop, switch it back.
-  Or remove `OTEL_SERVICE_NAME`: the agent picks up `spring.application.name`.
-- Next: hands-on 2.2 on branch `solution/2.2-switches-traceparent`.
+- Let people discover themselves that the INSERT disappears too. That's the point of step 1.
+- The solution leaves JDBC **on** in fulfillment: block 4 needs fulfillment's INSERT spans.
+- Opt-in mode exists too: `OTEL_INSTRUMENTATION_COMMON_DEFAULT_ENABLED=false`, then enable single ones.
+- Next: hands-on 3.1 on branch `solution/3.1-annotations`.

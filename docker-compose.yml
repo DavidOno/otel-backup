@@ -77,6 +77,8 @@ services:
       OTEL_LOGS_EXPORTER: otlp
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
       OTEL_SDK_DISABLED: "false"
+      # Switch on an instrumentation that's off by default: a span per connection taken from the pool.
+      OTEL_INSTRUMENTATION_JDBC_DATASOURCE_ENABLED: "true"
     volumes:
       - ./otel:/otel:ro
     depends_on:
@@ -111,6 +113,9 @@ services:
       OTEL_LOGS_EXPORTER: otlp
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
       OTEL_SDK_DISABLED: "false"
+      # Switching off a whole instrumentation: removes db-scheduler's polling noise (a trace per poll, every
+      # second), but also every other JDBC span, like the shipment INSERT. Tried in the hands-on, left on.
+      # OTEL_INSTRUMENTATION_JDBC_ENABLED: "false"
     volumes:
       - ./otel:/otel:ro
     depends_on:
