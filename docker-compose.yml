@@ -16,6 +16,33 @@ services:
       DB_HOST: postgres
       MQTT_HOST: hivemq
       INVENTORY_URL: http://inventory-service:8081
+
+      # --- OpenTelemetry --------------------------------------------------
+      # The same block in all three services, only OTEL_SERVICE_NAME differs.
+      # Load the agent from the mounted otel/ folder (see volumes). Every JVM reads
+      # JAVA_TOOL_OPTIONS, so the ENTRYPOINT stays unchanged.
+      JAVA_TOOL_OPTIONS: -javaagent:/otel/opentelemetry-javaagent.jar
+      # The service's name in Kibana. Plain SDK default: unknown_service:java; the agent would
+      # detect spring.application.name, but the name is a contract, so we set it explicitly.
+      OTEL_SERVICE_NAME: order-service
+      # Where to send it: APM Server takes OTLP on port 8200.   default: http://localhost:4318
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://apm-server:8200
+      # How to send it (APM Server also accepts grpc).          default: http/protobuf
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      # Which signals to export.                                default: otlp for all three
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      # More about who we are. Shows up as service.* in Kibana. default: none
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
+      # Kill switch: "true" turns the SDK into a no-op; the agent stays loaded.  default: false
+      OTEL_SDK_DISABLED: "false"
+      # Left at their defaults, written down so you know they exist:
+      #   OTEL_PROPAGATORS: tracecontext,baggage
+      #   OTEL_TRACES_SAMPLER: parentbased_always_on
+    volumes:
+      # The agent jar you downloaded into otel/, read-only.
+      - ./otel:/otel:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -39,6 +66,19 @@ services:
     environment:
       DB_HOST: postgres
       MQTT_HOST: hivemq
+
+      # --- OpenTelemetry: same as order-service, only the name differs ---
+      JAVA_TOOL_OPTIONS: -javaagent:/otel/opentelemetry-javaagent.jar
+      OTEL_SERVICE_NAME: inventory-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://apm-server:8200
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
+      OTEL_SDK_DISABLED: "false"
+    volumes:
+      - ./otel:/otel:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +100,19 @@ services:
     environment:
       DB_HOST: postgres
       MQTT_HOST: hivemq
+
+      # --- OpenTelemetry: same as order-service, only the name differs ---
+      JAVA_TOOL_OPTIONS: -javaagent:/otel/opentelemetry-javaagent.jar
+      OTEL_SERVICE_NAME: fulfillment-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://apm-server:8200
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=shop,service.version=1.0.0,deployment.environment.name=workshop
+      OTEL_SDK_DISABLED: "false"
+    volumes:
+      - ./otel:/otel:ro
     depends_on:
       postgres:
         condition: service_healthy
